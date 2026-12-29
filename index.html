@@ -60,6 +60,11 @@ dialog img{display:block;max-width:100%;max-height:72vh;margin:12px auto}
 .close{flex:none}
 .votes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:16px;margin-top:14px}
 .votes .state{margin:4px 0}
+.scores{margin-top:10px}
+.scores th,.scores td{padding:6px 10px}
+.scores th[scope=row]{color:var(--ink);font-weight:400;font-size:14px}
+.scores .n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.scores td.old{color:var(--ink2)}
 .title{margin-top:6px;font-weight:600}
 ul{margin:4px 0 0;padding-left:20px}
 .talk>div{margin-top:12px}
@@ -78,6 +83,9 @@ ul{margin:4px 0 0;padding-left:20px}
     <h2>Agents</h2>
     <section class="grid agents" id="agents"></section>
     <div class="filters" id="filters" role="group" aria-label="Show reports from"></div>
+    <h2>Scores by look</h2>
+    <p class="small muted" style="margin:-6px 0 12px">Each point is scored 0 to 10 against its target. It passes when most members give 8 or more and nobody gives 4 or less. A look is accepted only when every point passes.</p>
+    <div class="stack" id="looks"></div>
     <h2>Council votes</h2>
     <div class="stack" id="council"></div>
     <h2>Screenshots</h2>
@@ -100,7 +108,7 @@ const SRC = new URLSearchParams(location.search).has("local") ? "data.json"
 const IMG = SRC.replace("data.json", "images/");
 const QUIET_MIN = 45, OFFLINE_MIN = 35;
 let data = null, pick = "all", failed = false;
-const shown = {council: 5, shots: 12, loops: 10, tests: 15, log: 25};
+const shown = {looks: 6, council: 5, shots: 12, loops: 10, tests: 15, log: 25};
 const $ = id => document.getElementById(id);
 function el(tag, props, ...kids) {
   const n = document.createElement(tag);
@@ -260,13 +268,31 @@ function render() {
 
   const VOTE = {accept: ["good", "Accept"], iterate: ["run", "Keep improving"], revert: ["bad", "Go back"]};
   const cs = events("council"), cb = $("council");
+  const lookName = e => `${e.agent}, look ${e.look}`, POINT = {pass: ["good", "Pass"], fail: ["bad", "Fail"], absent: ["none", "Not needed"], "not shown": ["warn", "Not shown"]};
+  const tally = e => { const j = e.scores.filter(x => x.state !== "absent"); return `${j.filter(x => x.state === "pass").length} of ${j.length} points pass`; };
+  const looks = new Map(), kb = $("looks");
+  for (const e of cs) if (e.scores) { const k = e.aid + e.look; if (!looks.has(k)) looks.set(k, []); looks.get(k).push(e); }
+  kb.replaceChildren(...[...looks.values()].slice(0, shown.looks).map(list => {
+    const now = list[0], rounds = list.slice(0, 5).reverse(), first = list.length - rounds.length;
+    return el("article", {className: "card"},
+      el("div", {className: "top"}, el("h3", {}, lookName(now)), mark(VOTE[now.decision][0], now.decision === "accept" ? "Accepted" : VOTE[now.decision][1])),
+      el("p", {className: "small muted"}, `${tally(now)}, round ${list.length}, ${when(now.t)}`),
+      el("div", {className: "scroll"}, el("table", {className: "scores"},
+        el("thead", {}, el("tr", {}, el("th", {scope: "col"}, "Point"), ...rounds.map((_, i) => el("th", {scope: "col", className: "n"}, `Round ${first + i + 1}`)), el("th", {scope: "col"}, "Now"))),
+        el("tbody", {}, ...now.scores.map(x => el("tr", {}, el("th", {scope: "row"}, x.point), ...rounds.map(e => {
+          const y = e.scores.find(z => z.point === x.point);
+          return el("td", {className: e === now ? "n" : "n old"}, y && y.average != null ? y.average.toFixed(1) : "–");
+        }), el("td", {}, mark(...POINT[x.state]))))))));
+  }));
+  if (!looks.size) kb.append(empty("No look has been scored yet.")); more("looks", looks.size, kb);
   cb.replaceChildren(...cs.slice(0, shown.council).map(e => {
     const won = e.members.filter(m => m.vote === e.decision).length;
     return el("article", {className: "card wrap"},
-      el("div", {className: "top"}, el("p", {className: "small muted"}, `${by(e)}, ${when(e.t)}`), mark(VOTE[e.decision][0], `Decision: ${VOTE[e.decision][1]}`)),
+      el("div", {className: "top"}, el("p", {className: "small muted"}, `${e.look ? lookName(e) : by(e)}, ${when(e.t)}`), mark(VOTE[e.decision][0], `Decision: ${VOTE[e.decision][1]}`)),
       el("p", {className: "title"}, e.text), e.result ? el("p", {}, e.result) : null,
-      el("p", {className: "small muted"}, won > 1 ? `${won} of ${e.members.length} voted for this.` : "The votes were split, so the work continues.", e.absent ? ` ${e.absent.join(", ")} did not answer.` : ""),
-      el("div", {className: "votes"}, ...e.members.map(m => el("div", {}, el("h3", {}, m.name), el("p", {className: "small muted"}, [m.role, m.model].filter(Boolean).join(" · ")), mark(...VOTE[m.vote]), el("p", {}, m.reason)))),
+      el("p", {className: "small muted"}, e.scores ? tally(e) + "." : won > 1 ? `${won} of ${e.members.length} voted for this.` : "The votes were split, so the work continues.", e.absent ? ` ${e.absent.join(", ")} did not answer.` : ""),
+      el("div", {className: "votes"}, ...e.members.map(m => el("div", {}, el("h3", {}, m.name), el("p", {className: "small muted"}, [m.role, m.model].filter(Boolean).join(" · ")), mark(...VOTE[m.vote]), el("p", {}, m.reason),
+        m.worst ? el("p", {style: "margin-top:8px"}, el("strong", {}, "Worst fault: "), m.worst) : null, m.worst_fix ? el("p", {style: "margin-top:8px"}, el("strong", {}, "Fix: "), m.worst_fix) : null))),
       e.next ? el("div", {style: "margin-top:14px"}, el("p", {className: "small muted"}, "Asked for next"), el("ul", {}, ...e.next.map(n => el("li", {}, n)))) : null,
       el("details", {}, el("summary", {}, "Read the discussion"), el("div", {className: "talk"}, ...e.members.map(m => el("div", {}, el("h3", {}, m.name),
         el("p", {}, `First opinion (${VOTE[m.first][1].toLowerCase()}): ${m.opening}`), m.reply ? el("p", {}, `Reply: ${m.reply}`) : null,
