@@ -58,6 +58,11 @@ dialog{border:0;border-radius:10px;padding:16px;background:var(--surface);color:
 dialog::backdrop{background:rgba(0,0,0,.75)}
 dialog img{display:block;max-width:100%;max-height:72vh;margin:12px auto}
 .close{flex:none}
+.votes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:16px;margin-top:14px}
+.votes .state{margin:4px 0}
+.title{margin-top:6px;font-weight:600}
+ul{margin:4px 0 0;padding-left:20px}
+.talk>div{margin-top:12px}
 [hidden]{display:none!important}
 @media (max-width:720px){.stats{grid-template-columns:repeat(2,1fr)}.agents,.loop{grid-template-columns:minmax(0,1fr)}.loop{gap:8px}main{padding-top:20px}
 .log thead{display:none}.log tr{display:block;padding:10px 4px;border-bottom:1px solid var(--grid)}.log td{display:block;border:0;padding:1px 6px}}
@@ -73,6 +78,8 @@ dialog img{display:block;max-width:100%;max-height:72vh;margin:12px auto}
     <h2>Agents</h2>
     <section class="grid agents" id="agents"></section>
     <div class="filters" id="filters" role="group" aria-label="Show reports from"></div>
+    <h2>Council votes</h2>
+    <div class="stack" id="council"></div>
     <h2>Screenshots</h2>
     <div id="shots"></div>
     <h2>Feedback loops</h2>
@@ -93,11 +100,11 @@ const SRC = new URLSearchParams(location.search).has("local") ? "data.json"
 const IMG = SRC.replace("data.json", "images/");
 const QUIET_MIN = 45, OFFLINE_MIN = 35;
 let data = null, pick = "all", failed = false;
-const shown = {shots: 12, loops: 10, tests: 15, log: 25};
+const shown = {council: 5, shots: 12, loops: 10, tests: 15, log: 25};
 const $ = id => document.getElementById(id);
 function el(tag, props, ...kids) {
   const n = document.createElement(tag);
-  for (const [k, v] of Object.entries(props || {})) k in n ? n[k] = v : n.setAttribute(k, v);
+  for (const [k, v] of Object.entries(props || {})) k in n && k !== "style" ? n[k] = v : n.setAttribute(k, v);
   n.append(...kids.filter(k => k != null));
   return n;
 }
@@ -236,6 +243,7 @@ function render() {
 
   $("agents").replaceChildren(...data.agents.map(a => {
     const k = a.counts, bits = [plural(k.iterations, "iteration", "iterations"), `${k.passed} passed, ${k.failed} failed`];
+    if (k.councils) bits.push(plural(k.councils, "council vote", "council votes"));
     if (k.crashes) bits.push(plural(k.crashes, "crash", "crashes"));
     return el("article", {className: "card agent"}, el("div", {className: "top"}, el("h3", {}, a.name), mark(...stateOf(a))),
       el("p", {className: "wrap"}, a.status ? a.status.text : a.last ? "This agent has not said what it is working on." : "This agent has not sent a report."),
@@ -249,6 +257,22 @@ function render() {
   const pics = events().flatMap(e => (e.images || []).map(n => [e, n])), sb = $("shots");
   sb.replaceChildren(pics.length ? el("div", {className: "grid shots"}, ...pics.slice(0, shown.shots).map(([e, n]) => shot(e, n, true))) : empty("No screenshots reported yet."));
   more("shots", pics.length, sb);
+
+  const VOTE = {accept: ["good", "Accept"], iterate: ["run", "Keep improving"], revert: ["bad", "Go back"]};
+  const cs = events("council"), cb = $("council");
+  cb.replaceChildren(...cs.slice(0, shown.council).map(e => {
+    const won = e.members.filter(m => m.vote === e.decision).length;
+    return el("article", {className: "card wrap"},
+      el("div", {className: "top"}, el("p", {className: "small muted"}, `${by(e)}, ${when(e.t)}`), mark(VOTE[e.decision][0], `Decision: ${VOTE[e.decision][1]}`)),
+      el("p", {className: "title"}, e.text), e.result ? el("p", {}, e.result) : null,
+      el("p", {className: "small muted"}, won > 1 ? `${won} of ${e.members.length} voted for this.` : "The votes were split, so the work continues.", e.absent ? ` ${e.absent.join(", ")} did not answer.` : ""),
+      el("div", {className: "votes"}, ...e.members.map(m => el("div", {}, el("h3", {}, m.name), el("p", {className: "small muted"}, [m.role, m.model].filter(Boolean).join(" · ")), mark(...VOTE[m.vote]), el("p", {}, m.reason)))),
+      e.next ? el("div", {style: "margin-top:14px"}, el("p", {className: "small muted"}, "Asked for next"), el("ul", {}, ...e.next.map(n => el("li", {}, n)))) : null,
+      el("details", {}, el("summary", {}, "Read the discussion"), el("div", {className: "talk"}, ...e.members.map(m => el("div", {}, el("h3", {}, m.name),
+        el("p", {}, `First opinion (${VOTE[m.first][1].toLowerCase()}): ${m.opening}`), m.reply ? el("p", {}, `Reply: ${m.reply}`) : null,
+        m.first !== m.vote ? el("p", {className: "small muted"}, `Changed the vote to ${VOTE[m.vote][1].toLowerCase()}.`) : null)))), thumbs(e));
+  }));
+  if (!cs.length) cb.append(empty("The council has not voted yet.")); more("council", cs.length, cb);
 
   const its = events("iteration"), loops = $("loops");
   loops.replaceChildren(...its.slice(0, shown.loops).map(e => el("article", {className: "card wrap"},
@@ -274,7 +298,8 @@ function render() {
   const say = e => ({
     status: () => `${{working: "Working", blocked: "Blocked", paused: "Paused", crashed: "Crashed", done: "Done"}[e.state]}: ${e.text}`,
     iteration: () => `Iteration: ${e.text}`, test: () => `Test ${e.outcome === "pass" ? "passed" : "failed"}: ${e.text}`,
-    metric: () => `${e.text}: ${num(e.value)}${e.unit ? " " + e.unit : ""}`, crash: () => `Crash${e.recovered ? " (recovered)" : ""}: ${e.text}`, log: () => e.text
+    metric: () => `${e.text}: ${num(e.value)}${e.unit ? " " + e.unit : ""}`, crash: () => `Crash${e.recovered ? " (recovered)" : ""}: ${e.text}`, log: () => e.text,
+    council: () => `Council voted ${VOTE[e.decision][1].toLowerCase()}: ${e.text}`
   })[e.type]();
   lg.replaceChildren(all.length ? el("div", {className: "card scroll"}, el("table", {className: "log"}, el("thead", {}, el("tr", {}, ...["Time", "Agent", "Update"].map(h => el("th", {scope: "col"}, h)))),
     el("tbody", {}, ...all.slice(0, shown.log).map(e => el("tr", {}, el("td", {className: "when"}, when(e.t)), el("td", {}, by(e)), el("td", {className: "wrap"}, say(e))))))) : empty("No updates yet."));
