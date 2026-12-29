@@ -47,6 +47,17 @@ tr:last-child td{border-bottom:0}
 .tip{position:absolute;top:0;pointer-events:none;background:var(--ink);color:var(--page);font-size:12px;border-radius:6px;padding:4px 8px;white-space:nowrap;transform:translateX(-50%)}
 details{margin-top:8px}summary{cursor:pointer;font-size:13px;color:var(--ink2)}
 .more{margin-top:12px}
+.shots{grid-template-columns:repeat(auto-fill,minmax(min(250px,100%),1fr))}
+.shot{display:block;width:100%;padding:0;overflow:hidden;text-align:left;border-radius:10px}
+.shot img{display:block;width:100%;aspect-ratio:4/3;object-fit:contain;background:var(--grid)}
+.shot span{display:block;padding:10px 12px}
+.cap{display:-webkit-box!important;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;padding-bottom:0!important}
+.thumbs{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.thumbs .shot{width:150px;border-radius:8px}
+dialog{border:0;border-radius:10px;padding:16px;background:var(--surface);color:var(--ink);width:min(1200px,94vw);max-width:none;max-height:94vh}
+dialog::backdrop{background:rgba(0,0,0,.75)}
+dialog img{display:block;max-width:100%;max-height:72vh;margin:12px auto}
+.close{flex:none}
 [hidden]{display:none!important}
 @media (max-width:720px){.stats{grid-template-columns:repeat(2,1fr)}.agents,.loop{grid-template-columns:minmax(0,1fr)}.loop{gap:8px}main{padding-top:20px}
 .log thead{display:none}.log tr{display:block;padding:10px 4px;border-bottom:1px solid var(--grid)}.log td{display:block;border:0;padding:1px 6px}}
@@ -62,6 +73,8 @@ details{margin-top:8px}summary{cursor:pointer;font-size:13px;color:var(--ink2)}
     <h2>Agents</h2>
     <section class="grid agents" id="agents"></section>
     <div class="filters" id="filters" role="group" aria-label="Show reports from"></div>
+    <h2>Screenshots</h2>
+    <div id="shots"></div>
     <h2>Feedback loops</h2>
     <div class="stack" id="loops"></div>
     <h2>Measurements</h2>
@@ -72,13 +85,15 @@ details{margin-top:8px}summary{cursor:pointer;font-size:13px;color:var(--ink2)}
     <div id="log"></div>
   </div>
 </main>
+<dialog id="viewer" aria-labelledby="vtext"><div class="top"><p class="small muted" id="vby"></p><button type="button" class="close" id="vclose">Close</button></div><img id="vimg" alt=""><p class="wrap" id="vtext"></p></dialog>
 <script>
 "use strict";
 const SRC = new URLSearchParams(location.search).has("local") ? "data.json"
   : "https://raw.githubusercontent.com/shad-yx/metahuman-pipeline-dashboard/data/data.json";
+const IMG = SRC.replace("data.json", "images/");
 const QUIET_MIN = 45, OFFLINE_MIN = 35;
 let data = null, pick = "all", failed = false;
-const shown = {loops: 10, tests: 15, log: 25};
+const shown = {shots: 12, loops: 10, tests: 15, log: 25};
 const $ = id => document.getElementById(id);
 function el(tag, props, ...kids) {
   const n = document.createElement(tag);
@@ -135,6 +150,16 @@ function events(type) {
     .sort((x, y) => y.t < x.t ? -1 : y.t > x.t ? 1 : 0);
 }
 const by = e => e.worker ? `${e.agent}, ${e.worker}` : e.agent;
+
+function shot(e, name, caption) {
+  const img = el("img", {src: IMG + name, loading: "lazy", alt: caption ? "" : "Screenshot: " + e.text});
+  return el("button", {type: "button", className: "shot", onclick() {
+    $("vimg").src = IMG + name; $("vimg").alt = "Screenshot: " + e.text;
+    $("vby").textContent = `${by(e)}, ${when(e.t)}`; $("vtext").textContent = e.text + (e.result ? " Saw: " + e.result : "");
+    $("viewer").showModal();
+  }}, img, caption ? el("span", {className: "cap wrap"}, e.text) : null, caption ? el("span", {className: "small muted"}, `${by(e)}, ${when(e.t)}`) : null);
+}
+const thumbs = e => e.images ? el("div", {className: "thumbs"}, ...e.images.map(n => shot(e, n, false))) : null;
 
 function chart(m) {
   const pts = m.points, W = 340, H = 170, L = 46, R = 14, T = 26, B = 24;
@@ -213,7 +238,7 @@ function render() {
     const k = a.counts, bits = [plural(k.iterations, "iteration", "iterations"), `${k.passed} passed, ${k.failed} failed`];
     if (k.crashes) bits.push(plural(k.crashes, "crash", "crashes"));
     return el("article", {className: "card agent"}, el("div", {className: "top"}, el("h3", {}, a.name), mark(...stateOf(a))),
-      el("p", {className: "wrap"}, a.status ? a.status.text : "This agent has not sent a report."),
+      el("p", {className: "wrap"}, a.status ? a.status.text : a.last ? "This agent has not said what it is working on." : "This agent has not sent a report."),
       a.last ? el("p", {className: "small muted"}, bits.join(" · ")) : null,
       a.last ? el("p", {className: "small muted"}, "Last report " + ago(a.last)) : null);
   }));
@@ -221,10 +246,14 @@ function render() {
   $("filters").replaceChildren(...[{id: "all", name: "All agents"}, ...data.agents].map(a =>
     el("button", {type: "button", "aria-pressed": String(pick === a.id), onclick() { pick = a.id; render(); [...$("filters").children].find(b => b.textContent === a.name).focus(); }}, a.name)));
 
+  const pics = events().flatMap(e => (e.images || []).map(n => [e, n])), sb = $("shots");
+  sb.replaceChildren(pics.length ? el("div", {className: "grid shots"}, ...pics.slice(0, shown.shots).map(([e, n]) => shot(e, n, true))) : empty("No screenshots reported yet."));
+  more("shots", pics.length, sb);
+
   const its = events("iteration"), loops = $("loops");
   loops.replaceChildren(...its.slice(0, shown.loops).map(e => el("article", {className: "card wrap"},
     el("div", {className: "top"}, el("p", {className: "small muted"}, `${by(e)}, ${when(e.t)}`), e.verdict ? mark({better: "good", same: "none", worse: "bad"}[e.verdict], {better: "Better", same: "No change", worse: "Worse"}[e.verdict]) : null),
-    el("div", {className: "loop"}, ...[["Tried", e.text], ["Saw", e.result], ["Next", e.next]].filter(x => x[1]).map(([h, t]) => el("div", {}, el("p", {className: "small muted"}, h), el("p", {}, t)))))));
+    el("div", {className: "loop"}, ...[["Tried", e.text], ["Saw", e.result], ["Next", e.next]].filter(x => x[1]).map(([h, t]) => el("div", {}, el("p", {className: "small muted"}, h), el("p", {}, t)))), thumbs(e))));
   if (!its.length) loops.append(empty("No iterations reported yet.")); more("loops", its.length, loops);
 
   const groups = new Map();
@@ -238,7 +267,7 @@ function render() {
   const ts = events("test"), tb = $("tests");
   tb.replaceChildren(ts.length ? el("div", {className: "card scroll"}, el("table", {className: "log"}, el("thead", {}, el("tr", {}, ...["Time", "Result", "Test", "Agent"].map(h => el("th", {scope: "col"}, h)))),
     el("tbody", {}, ...ts.slice(0, shown.tests).map(e => el("tr", {}, el("td", {className: "when"}, when(e.t)), el("td", {}, mark(e.outcome === "pass" ? "good" : "bad", e.outcome === "pass" ? "Passed" : "Failed")),
-      el("td", {className: "wrap"}, e.text, e.note ? el("p", {className: "small muted"}, e.note) : null), el("td", {}, by(e))))))) : empty("No tests reported yet."));
+      el("td", {className: "wrap"}, e.text, e.note ? el("p", {className: "small muted"}, e.note) : null, thumbs(e)), el("td", {}, by(e))))))) : empty("No tests reported yet."));
   more("tests", ts.length, tb);
 
   const all = events(), lg = $("log");
@@ -266,6 +295,8 @@ async function load() {
     if (data) render(); else $("fresh").textContent = "The reports could not be loaded. This page will try again in a minute.";
   }
 }
+$("vclose").onclick = () => $("viewer").close();
+$("viewer").onclick = ev => { if (ev.target === $("viewer")) $("viewer").close(); };
 load();
 setInterval(load, 60000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
