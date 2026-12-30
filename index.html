@@ -66,7 +66,16 @@ dialog img{display:block;max-width:100%;max-height:72vh;margin:12px auto}
 .scores .n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .scores td.old{color:var(--ink2)}
 .look{display:flex;flex-direction:column;gap:6px;align-items:flex-start}
-.look .shot{margin-bottom:4px}
+.duo{display:grid;grid-template-columns:1fr 1fr;gap:2px}
+.duo img{aspect-ratio:1}
+.duolabel{padding-bottom:0!important}
+.view{display:flex;gap:12px;align-items:flex-end;justify-content:center;flex-wrap:wrap}
+figure{margin:0;flex:1 1 280px;min-width:0}
+.pairs{grid-template-columns:repeat(auto-fill,minmax(min(440px,100%),1fr))}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:10px;width:100%}
+.slot{min-width:0}
+.none{aspect-ratio:4/3;display:flex;align-items:center;justify-content:center;text-align:center;border:1px solid var(--border);border-radius:10px;padding:8px}
+.pair .shot img{aspect-ratio:1}.pair .none{aspect-ratio:1}
 .title{margin-top:6px;font-weight:600}
 ul{margin:4px 0 0;padding-left:20px}
 .talk>div{margin-top:12px}
@@ -85,7 +94,8 @@ ul{margin:4px 0 0;padding-left:20px}
     <h2>Agents</h2>
     <section class="grid agents" id="agents"></section>
     <div class="filters" id="filters" role="group" aria-label="Show reports from"></div>
-    <h2>Every look so far</h2>
+    <h2>References and outputs</h2>
+    <p class="small muted" style="margin:-6px 0 12px">Each reference beside the newest output made from it.</p>
     <div id="gallery"></div>
     <h2>Scores by look</h2>
     <p class="small muted" style="margin:-6px 0 12px">Each point is scored 0 to 10 against its target. It passes when most members give 8 or more and nobody gives 4 or less. A look is accepted only when every point passes.</p>
@@ -104,7 +114,7 @@ ul{margin:4px 0 0;padding-left:20px}
     <div id="log"></div>
   </div>
 </main>
-<dialog id="viewer" aria-labelledby="vtext"><div class="top"><p class="small muted" id="vby"></p><button type="button" class="close" id="vclose">Close</button></div><img id="vimg" alt=""><p class="wrap" id="vtext"></p></dialog>
+<dialog id="viewer" aria-labelledby="vtext"><div class="top"><p class="small muted" id="vby"></p><button type="button" class="close" id="vclose">Close</button></div><div class="view"><figure id="vref" hidden><figcaption class="small muted">Reference</figcaption><img id="vrefimg" alt="Reference"></figure><figure><img id="vimg" alt=""></figure></div><p class="wrap" id="vtext"></p></dialog>
 <script>
 "use strict";
 const SRC = new URLSearchParams(location.search).has("local") ? "data.json"
@@ -112,7 +122,7 @@ const SRC = new URLSearchParams(location.search).has("local") ? "data.json"
 const IMG = SRC.replace("data.json", "images/");
 const QUIET_MIN = 45, OFFLINE_MIN = 35;
 let data = null, pick = "all", failed = false;
-const shown = {gallery: 24, looks: 6, council: 5, shots: 12, loops: 10, tests: 15, log: 25};
+const shown = {gallery: 30, looks: 6, council: 5, shots: 12, loops: 10, tests: 15, log: 25};
 const $ = id => document.getElementById(id);
 function el(tag, props, ...kids) {
   const n = document.createElement(tag);
@@ -172,15 +182,18 @@ function events(type) {
 const news = a => a.events.filter(e => e.t > a.status.t && ["iteration", "council", "test", "crash"].includes(e.type)).pop();
 const by = e => e.worker ? `${e.agent}, ${e.worker}` : e.agent;
 
+const refOf = e => e.look == null || !e.aid ? null : ((data.agents.find(a => a.id === e.aid) || {}).references || {})[e.look];
 function shot(e, name, caption) {
+  const ref = refOf(e);
   const img = el("img", {src: IMG + name, loading: "lazy", alt: caption ? "" : "Screenshot: " + e.text});
   return el("button", {type: "button", className: "shot", onclick() {
+    $("vref").hidden = !ref; if (ref) $("vrefimg").src = IMG + ref;
     $("vimg").src = IMG + name; $("vimg").alt = "Screenshot: " + e.text;
-    $("vby").textContent = `${by(e)}, ${when(e.t)}`; $("vtext").textContent = e.text + (e.result ? " Saw: " + e.result : "");
+    $("vby").textContent = e.t ? `${by(e)}, ${when(e.t)}` : by(e); $("vtext").textContent = e.text + (e.result ? " Saw: " + e.result : "");
     $("viewer").showModal();
-  }}, img, caption ? el("span", {className: "cap wrap"}, e.text) : null, caption ? el("span", {className: "small muted"}, `${by(e)}, ${when(e.t)}`) : null);
+  }}, caption && ref ? el("div", {className: "duo"}, el("img", {src: IMG + ref, loading: "lazy", alt: "Reference"}), img) : img, caption && ref ? el("span", {className: "small muted duolabel"}, "Reference, then output") : null, caption ? el("span", {className: "cap wrap"}, e.text) : null, caption ? el("span", {className: "small muted"}, `${by(e)}, ${when(e.t)}`) : null);
 }
-const thumbs = e => e.images ? el("div", {className: "thumbs"}, ...e.images.map(n => shot(e, n, false))) : null;
+const thumbs = e => e.images ? el("div", {className: "thumbs"}, refOf(e) ? el("div", {}, shot({text: "Reference for this look", agent: "Reference"}, refOf(e), false), el("p", {className: "small muted"}, "Reference")) : null, ...e.images.map(n => shot(e, n, false))) : null;
 
 function chart(m) {
   const pts = m.points, W = 340, H = 170, L = 46, R = 14, T = 26, B = 24;
@@ -281,15 +294,20 @@ function render() {
   for (const e of events()) if (e.look != null && (e.aid === "groom" || e.aid === "clothing")) {
     const k = e.aid + e.look; if (!every.has(k)) every.set(k, []); every.get(k).push(e);
   }
-  const cards = [...every.values()].sort((x, y) => data.agents.findIndex(a => a.id === x[0].aid) - data.agents.findIndex(a => a.id === y[0].aid) || x[0].look - y[0].look);
-  gb.replaceChildren(cards.length ? el("div", {className: "grid shots"}, ...cards.slice(0, shown.gallery).map(list => {
+  const cards = data.agents.filter(a => (a.id === "groom" || a.id === "clothing") && (pick === "all" || pick === a.id)).flatMap(a =>
+    [...new Set([...Object.keys(a.references || {}).map(Number), ...[...every.values()].filter(l => l[0].aid === a.id).map(l => l[0].look)])].sort((x, y) => x - y)
+      .map(n => ({look: n, agent: a.name, ref: (a.references || {})[n], list: every.get(a.id + n) || []})));
+  gb.replaceChildren(cards.length ? el("div", {className: "grid pairs"}, ...cards.slice(0, shown.gallery).map(c => {
+    const list = c.list, slot = (label, body) => el("div", {className: "slot"}, el("p", {className: "small muted"}, label), body), none = t => el("div", {className: "none small muted"}, t);
     const pic = list.find(e => e.images), vote = list.find(e => e.type === "council"), pcts = list.filter((e, i) => e.type === "metric" && e.unit === "%" && list.findIndex(o => o.type === "metric" && o.text === e.text) === i), work = list.find(e => e.type === "iteration" || e.type === "council");
-    return el("article", {className: "card wrap look"}, pic ? shot(pic, pic.images[0], false) : null,
-      el("h3", {}, lookName(list[0])),
-      vote ? mark(VOTE[vote.decision][0], (vote.decision === "accept" ? "Accepted" : "Not accepted yet") + (vote.scores ? `, ${tally(vote)}` : "")) : mark("none", "No council vote yet"),
+    return el("article", {className: "card wrap look"}, el("h3", {}, lookName(c)),
+      el("div", {className: "pair"},
+        slot("Reference", c.ref ? shot({text: "Reference for " + lookName(c), agent: "Reference"}, c.ref, false) : none("Reference not shown")),
+        slot("Newest output", pic ? shot(pic, pic.images[0], false) : none("No output yet"))),
+      vote ? mark(VOTE[vote.decision][0], (vote.decision === "accept" ? "Accepted" : "Not accepted yet") + (vote.scores ? `, ${tally(vote)}` : "")) : list.length ? mark("none", "No council vote yet") : null,
       ...pcts.map(p => el("p", {}, `${p.text}: ${num(p.value)}%`)),
       work ? el("p", {className: "small muted"}, work.result || work.text) : null,
-      el("p", {className: "small muted"}, (pic ? `Picture sent ${when(pic.t)}. ` : "No picture yet. ") + `Last report ${ago(list[0].t)}.`));
+      list.length ? el("p", {className: "small muted"}, (pic ? `Picture sent ${when(pic.t)}. ` : "No picture yet. ") + `Last report ${ago(list[0].t)}.`) : null);
   })) : empty("No look has been reported yet."));
   more("gallery", cards.length, gb);
 
