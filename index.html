@@ -595,13 +595,30 @@ function agentCard(a) {
     a.last ? h("p", {class: "small muted"}, bits.join(" · ") + ` · last report ${ago(a.last)}`) : null);
 }
 
+/* ---------- task board ---------- */
+// in the order the groups are listed; the finished ones come last
+const TASK = {claimed: ["run", "In progress"], review: ["up", "Waiting for review"], "sent back": ["warn", "Sent back"], ready: ["none", "Ready to take"], expired: ["pause", "Stopped, free to take"], accepted: ["good", "Accepted"]};
+const hasBoard = () => !!data.board && Array.isArray(data.board.tasks) && Array.isArray(data.board.laptops);   // optional, like machine
+const taskTable = list => table(["Number", "Title", "Who has it", "Status", "Last change"], list.map(t => h("tr", {key: t.id, "data-k": "board/" + t.id},
+  h("td", {class: "when"}, t.id), h("td", {class: "wrap"}, t.title), h("td", {}, t.worker || "Nobody yet"), h("td", {}, mark(...word(TASK, t.status))), h("td", {class: "when"}, t.updated ? when(t.updated) : "–"))));
+function boardSection() {
+  if (!hasBoard()) return null;
+  const {tasks, laptops, read} = data.board, order = Object.keys(TASK), time = t => t.updated || "";
+  const list = tasks.slice().sort((x, y) => order.indexOf(x.status) - order.indexOf(y.status) || (time(y) > time(x)) - (time(y) < time(x)));
+  const open = list.filter(t => t.status !== "accepted"), done = list.filter(t => t.status === "accepted");
+  return h("section", {class: "sec", id: "board", key: "board"}, h("h2", {}, "Task board"),
+    mins(read) > OFFLINE_MIN ? h("p", {class: "notice", key: "stale"}, `The board could not be read since ${when(read)}, so this may be out of date.`) : null,
+    h("div", {class: "gap", key: "laptops"}, laptops.map(l => h("p", {key: l.name}, h("strong", {}, l.name + ": "), l.last ? `last updated the board ${ago(l.last)}` : "has not updated the board yet"))),
+    h("div", {class: "in gap", tabindex: "-1", key: "tasks"}, list.length ? long("board", done, 5, l => taskTable([...open, ...l])) : empty("No tasks on the board yet.")));
+}
+
 /* ---------- putting it on the page ---------- */
-const NAV = [["agents", "Agents"], ["looks", "Looks"], ["measurements", "Measurements"], ["scores", "Scores"], ["council", "Council"], ["iterations", "Feedback loops"], ["pictures", "Screenshots"], ["tests", "Tests"], ["crashes", "Crashes"], ["updates", "All updates"], ["doneby", "Done by"]];
+const NAV = [["agents", "Agents"], ["board", "Task board"], ["looks", "Looks"], ["measurements", "Measurements"], ["scores", "Scores"], ["council", "Council"], ["iterations", "Feedback loops"], ["pictures", "Screenshots"], ["tests", "Tests"], ["crashes", "Crashes"], ["updates", "All updates"], ["doneby", "Done by"]];
 function page() {
   const votes = events("council");
   return [totals(), machine(),
     h("section", {class: "sec", id: "agents", key: "agents"}, h("h2", {}, "Agents"), h("div", {class: "agents"}, data.agents.map(agentCard))),
-    looksSection(), measurements(),
+    boardSection(), looksSection(), measurements(),
     h("section", {class: "sec", key: "reports"}, h("h2", {}, "All reports by kind"),
       part("scores", "Scores by look", votes.filter(e => e.scores), ["scored vote", "scored votes"], "No look has been scored yet.", scoresBody),
       part("council", "Council votes", votes, ["vote", "votes"], "The council has not voted yet.", l => long("council", l, 20, stack(e => voteCard(e, "council/")))),
@@ -629,7 +646,7 @@ function render() {
   const strips = [...box.querySelectorAll(".strip")].filter(s => s.scrollLeft > 0).map(s => [s, s.scrollLeft, s.scrollWidth]);
   header();
   patch(box, page().filter(Boolean));
-  patch($("links"), NAV.map(([id, t]) => h("a", {href: "#" + id, key: id}, t)));
+  patch($("links"), NAV.filter(([id]) => id !== "board" || hasBoard()).map(([id, t]) => h("a", {href: "#" + id, key: id}, t)));
   patch($("pick"), [{id: "all", name: "All agents"}, ...data.agents].map(a => h("option", {value: a.id, key: a.id}, a.name)));
   if ($("pick").value !== pick) $("pick").value = pick;
   box.hidden = $("bar").hidden = false;
@@ -693,7 +710,7 @@ function place() {            // mark the section being read
   let id = NAV[0][0];
   for (const [k] of NAV) if ($(k) && $(k).getBoundingClientRect().top <= $("bar").offsetHeight + 24) id = k;
   // the last sections can be too short to reach the top of the window
-  if (scrollY > 0 && innerHeight + scrollY >= document.documentElement.scrollHeight - 2) id = NAV.some(x => x[0] === target()) ? target() : "doneby";
+  if (scrollY > 0 && innerHeight + scrollY >= document.documentElement.scrollHeight - 2) id = NAV.some(x => x[0] === target()) && $(target()) ? target() : "doneby";
   if (id === current) return;
   current = id;
   const box = $("links");
