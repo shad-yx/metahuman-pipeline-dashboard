@@ -65,6 +65,8 @@ dialog img{display:block;max-width:100%;max-height:72vh;margin:12px auto}
 .scores th[scope=row]{color:var(--ink);font-weight:400;font-size:14px}
 .scores .n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .scores td.old{color:var(--ink2)}
+.look{display:flex;flex-direction:column;gap:6px;align-items:flex-start}
+.look .shot{margin-bottom:4px}
 .title{margin-top:6px;font-weight:600}
 ul{margin:4px 0 0;padding-left:20px}
 .talk>div{margin-top:12px}
@@ -83,6 +85,8 @@ ul{margin:4px 0 0;padding-left:20px}
     <h2>Agents</h2>
     <section class="grid agents" id="agents"></section>
     <div class="filters" id="filters" role="group" aria-label="Show reports from"></div>
+    <h2>Every look so far</h2>
+    <div id="gallery"></div>
     <h2>Scores by look</h2>
     <p class="small muted" style="margin:-6px 0 12px">Each point is scored 0 to 10 against its target. It passes when most members give 8 or more and nobody gives 4 or less. A look is accepted only when every point passes.</p>
     <div class="stack" id="looks"></div>
@@ -108,7 +112,7 @@ const SRC = new URLSearchParams(location.search).has("local") ? "data.json"
 const IMG = SRC.replace("data.json", "images/");
 const QUIET_MIN = 45, OFFLINE_MIN = 35;
 let data = null, pick = "all", failed = false;
-const shown = {looks: 6, council: 5, shots: 12, loops: 10, tests: 15, log: 25};
+const shown = {gallery: 24, looks: 6, council: 5, shots: 12, loops: 10, tests: 15, log: 25};
 const $ = id => document.getElementById(id);
 function el(tag, props, ...kids) {
   const n = document.createElement(tag);
@@ -164,6 +168,8 @@ function events(type) {
     .flatMap(a => a.events.filter(e => !type || e.type === type).map(e => ({...e, agent: a.name, aid: a.id})))
     .sort((x, y) => y.t < x.t ? -1 : y.t > x.t ? 1 : 0);
 }
+// newest thing an agent did after it last changed its status, so an old status never hides new work
+const news = a => a.events.filter(e => e.t > a.status.t && ["iteration", "council", "test", "crash"].includes(e.type)).pop();
 const by = e => e.worker ? `${e.agent}, ${e.worker}` : e.agent;
 
 function shot(e, name, caption) {
@@ -255,6 +261,7 @@ function render() {
     if (k.crashes) bits.push(plural(k.crashes, "crash", "crashes"));
     return el("article", {className: "card agent"}, el("div", {className: "top"}, el("h3", {}, a.name), mark(...stateOf(a))),
       el("p", {className: "wrap"}, a.status ? a.status.text : a.last ? "This agent has not said what it is working on." : "This agent has not sent a report."),
+      a.status && news(a) ? el("p", {className: "small wrap"}, el("span", {className: "muted"}, `Latest, ${ago(news(a).t)}: `), news(a).text) : null,
       a.last ? el("p", {className: "small muted"}, bits.join(" · ")) : null,
       a.last ? el("p", {className: "small muted"}, "Last report " + ago(a.last)) : null);
   }));
@@ -270,6 +277,22 @@ function render() {
   const cs = events("council"), cb = $("council");
   const lookName = e => `${e.agent}, look ${e.look}`, POINT = {pass: ["good", "Pass"], fail: ["bad", "Fail"], absent: ["none", "Not needed"], "not shown": ["warn", "Not shown"]};
   const tally = e => { const j = e.scores.filter(x => x.state !== "absent"); return `${j.filter(x => x.state === "pass").length} of ${j.length} points pass`; };
+  const every = new Map(), gb = $("gallery");
+  for (const e of events()) if (e.look != null && (e.aid === "groom" || e.aid === "clothing")) {
+    const k = e.aid + e.look; if (!every.has(k)) every.set(k, []); every.get(k).push(e);
+  }
+  const cards = [...every.values()].sort((x, y) => data.agents.findIndex(a => a.id === x[0].aid) - data.agents.findIndex(a => a.id === y[0].aid) || x[0].look - y[0].look);
+  gb.replaceChildren(cards.length ? el("div", {className: "grid shots"}, ...cards.slice(0, shown.gallery).map(list => {
+    const pic = list.find(e => e.images), vote = list.find(e => e.type === "council"), pcts = list.filter((e, i) => e.type === "metric" && e.unit === "%" && list.findIndex(o => o.type === "metric" && o.text === e.text) === i), work = list.find(e => e.type === "iteration" || e.type === "council");
+    return el("article", {className: "card wrap look"}, pic ? shot(pic, pic.images[0], false) : null,
+      el("h3", {}, lookName(list[0])),
+      vote ? mark(VOTE[vote.decision][0], (vote.decision === "accept" ? "Accepted" : "Not accepted yet") + (vote.scores ? `, ${tally(vote)}` : "")) : mark("none", "No council vote yet"),
+      ...pcts.map(p => el("p", {}, `${p.text}: ${num(p.value)}%`)),
+      work ? el("p", {className: "small muted"}, work.result || work.text) : null,
+      el("p", {className: "small muted"}, (pic ? `Picture sent ${when(pic.t)}. ` : "No picture yet. ") + `Last report ${ago(list[0].t)}.`));
+  })) : empty("No look has been reported yet."));
+  more("gallery", cards.length, gb);
+
   const looks = new Map(), kb = $("looks");
   for (const e of cs) if (e.scores) { const k = e.aid + e.look; if (!looks.has(k)) looks.set(k, []); looks.get(k).push(e); }
   kb.replaceChildren(...[...looks.values()].slice(0, shown.looks).map(list => {
