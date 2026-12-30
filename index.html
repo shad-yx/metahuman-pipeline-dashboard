@@ -267,6 +267,8 @@ const by = e => e.worker ? `${e.agent}, ${e.worker}` : e.agent;
 const lookName = l => `${l.agent}, look ${l.look}`;
 const counted = e => e.scores.filter(x => x.state !== "absent");
 const passed = e => `${counted(e).filter(x => x.state === "pass").length} of ${counted(e).length}`;
+const oneMaker = e => (e.members || []).length > 1 && e.members.every(m => /claude/i.test(m.model || "")) ? (e.members.length === 2 ? "Both votes come from Claude." : `All ${e.members.length} votes come from Claude.`) : null;
+const votesLost = e => (e.failed || []).map(f => `${f.name}'s vote failed and was not counted: ${f.why}.`).join(" ") || null;
 const tally = e => passed(e) + " points pass";
 const say = e => ({
   status: () => `${word(STATE, e.state)[1]}: ${e.text}`,
@@ -364,10 +366,12 @@ function voteCard(e, at) {
   const members = e.members || [], won = members.filter(m => m.vote === e.decision).length;
   return h("article", {class: "card wrap", key: e.id}, fold(at + e.id + "/vote", "row",
     [h("span", {class: "strong"}, e.text), h("br"), mark(word(VOTE, e.decision)[0], "Decision: " + word(VOTE, e.decision)[1]),
-      h("span", {class: "small muted"}, ` ${e.scores ? tally(e) + ". " : ""}${e.lookId ? lookName(looks.get(e.lookId)) : by(e)}, ${when(e.t)}`)],
+      h("span", {class: "small muted"}, ` ${e.scores ? tally(e) + ". " : ""}${e.lookId ? lookName(looks.get(e.lookId)) : by(e)}, ${when(e.t)}${oneMaker(e) ? ". " + oneMaker(e) : ""}`),
+      votesLost(e) ? [h("br"), mark("warn", votesLost(e))] : null],
     () => [
       e.result ? h("p", {class: "gap"}, e.result) : null,
       h("p", {class: "small muted gap"}, won > 1 ? `${won} of ${members.length} voted for this.` : "The votes were split, so the work continues.", e.absent && e.absent.length ? ` ${e.absent.join(", ")} did not answer.` : ""),
+      oneMaker(e) ? h("p", {class: "small muted", key: "maker"}, oneMaker(e)) : null,
       h("div", {class: "votes"}, members.map(m => h("div", {}, h("p", {class: "strong"}, m.name), h("p", {class: "small muted"}, [m.role, m.model].filter(Boolean).join(" · ")),
         mark(...word(VOTE, m.vote)), h("p", {}, m.reason), line("Worst fault", m.worst), line("Fix", m.worst_fix)))),
       e.next && e.next.length ? h("div", {class: "gap"}, h("p", {class: "strong"}, "Asked for next"), h("ul", {}, [].concat(e.next).map(n => h("li", {}, n)))) : null,
@@ -467,7 +471,8 @@ function lookCard(l) {
       h("div", {class: "facts"},
         h("div", {}, h("p", {class: "small muted"}, vote ? `Newest council decision, ${when(vote.t)}` : "Council"),
           vote ? mark(word(VOTE, vote.decision)[0], vote.decision === "accept" ? "Accepted" : "Not accepted yet: " + word(VOTE, vote.decision)[1].toLowerCase()) : mark("none", "No council vote yet"),
-          vote ? h("p", {}, vote.scores ? tally(vote) + (before ? `, ${passed(before)} the round before` : "") : "This vote was not scored point by point.") : null),
+          vote ? h("p", {}, vote.scores ? tally(vote) + (before ? `, ${passed(before)} the round before` : "") : "This vote was not scored point by point.") : null,
+          vote && oneMaker(vote) ? h("p", {class: "small muted"}, oneMaker(vote)) : null, vote && votesLost(vote) ? mark("warn", votesLost(vote)) : null),
         pcts.length ? pcts.map(m => metricLine(m, true)) : h("p", {class: "small muted"}, "No match percentage reported yet."),
         work ? h("div", {}, h("p", {class: "small muted"}, `Newest ${work.type === "council" ? "council report" : "iteration"}, ${when(work.t)}`), h("p", {class: "small"}, work.result || work.text)) : null,
         pic ? h("p", {class: "small muted"}, `Picture sent ${when(pic.e.t)} by ${by(pic.e)}.`) : null)),
