@@ -44,6 +44,12 @@ button[aria-disabled=true]{opacity:.45;cursor:default}
 .notice{margin-top:12px;padding:10px 14px;border:1px solid var(--border);border-left:4px solid var(--warn);border-radius:8px;background:var(--surface)}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 
+/* switch between the two dashboards */
+#modes{display:inline-flex;gap:3px;padding:3px;margin-bottom:12px;border:1px solid var(--border);border-radius:11px;background:var(--surface)}
+#modes button{border:0;background:none;color:var(--ink2);padding:7px 14px;cursor:pointer}
+#modes button:hover{color:var(--ink)}
+#modes button[aria-pressed=true]{background:var(--grid);color:var(--ink);font-weight:600}
+
 /* sticky bar */
 #bar{position:sticky;top:0;z-index:5;background:var(--page);border-bottom:1px solid var(--border)}
 .barin{max-width:1160px;margin:0 auto;padding:7px 20px;display:flex;gap:12px;align-items:center}
@@ -85,7 +91,7 @@ button[aria-disabled=true]{opacity:.45;cursor:default}
 .waiting{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(130px,1fr))}
 .waiting .card{padding:10px}
 .waiting .pic{margin:6px 0}
-.gameshots.gameshots{margin-top:10px;grid-template-columns:repeat(2,minmax(0,1fr))}.gameshots .pic img{aspect-ratio:16/9}
+.gameshots .pic img{aspect-ratio:16/9}
 .shots{display:grid;gap:14px 12px;grid-template-columns:repeat(auto-fill,minmax(min(280px,100%),1fr))}
 
 /* parts that open */
@@ -157,7 +163,8 @@ figure img{height:auto;max-height:60vh;min-height:120px}
 <body>
 <nav id="bar" aria-label="Sections" hidden><div class="barin"><div id="links"></div><label class="sr" for="pick">Show reports from</label><select id="pick"></select></div></nav>
 <main>
-  <h1>MetaHuman pipeline dashboard</h1>
+  <div id="modes" role="group" aria-label="Choose a dashboard"><button type="button" data-mode="pipeline" aria-pressed="true">Pipeline</button><button type="button" data-mode="game" aria-pressed="false">Sushi game</button></div>
+  <h1 id="title">MetaHuman pipeline dashboard</h1>
   <p class="muted" id="fresh" role="status">Loading the latest reports…</p>
   <p class="notice" id="notice" hidden></p>
   <div id="content" hidden></div>
@@ -175,6 +182,9 @@ const SRC = new URLSearchParams(location.search).has("local") ? "data.json"
 const IMG = SRC.replace("data.json", "images/");
 const QUIET_MIN = 45, OFFLINE_MIN = 35;
 const $ = id => document.getElementById(id);
+// the page shows one of two dashboards: "full" is everything that was loaded, "data" only what belongs to the chosen one
+const modeOf = () => new URLSearchParams(location.search).get("view") === "game" ? "game" : "pipeline";
+let full = null, mode = modeOf();
 let data = null, failed = false, busy = false, pick = "all", aim = "", view = null, tall = false;
 const opened = new Set();    // keys of the parts the reader has opened
 const shown = new Map();     // how many entries each long list shows
@@ -284,6 +294,7 @@ const say = e => ({
 let all = [], looks = new Map(), byId = new Map();
 const picsOf = e => (e.images || []).map((name, i) => ({e, name, id: e.id + "/" + i}));
 function index() {
+  data = {...full, agents: full.agents.filter(a => (a.id === "game") === (mode === "game"))};
   all = []; looks = new Map(); byId = new Map();
   for (const a of data.agents) {
     const add = n => {
@@ -579,7 +590,7 @@ function totals() {
   const sum = k => data.agents.reduce((n, a) => n + a.counts[k], 0), p = sum("passed"), f = sum("failed"), c = sum("crashes");
   const item = (label, value, sub) => h("div", {}, h("dt", {}, label), h("dd", {}, h("strong", {}, value), " " + sub));
   return h("dl", {id: "stats", key: "stats", "aria-label": "Totals"},
-    item("Agents working", data.agents.filter(a => stateOf(a)[1] === "Working").length, `of ${data.agents.length}`),
+    mode === "game" ? item("Tasks finished", gameTasks().filter(t => t.state === "finished").length, `of ${gameTasks().length}`) : item("Agents working", data.agents.filter(a => stateOf(a)[1] === "Working").length, `of ${data.agents.length}`),
     item("Iterations", sum("iterations"), "tried and checked"),
     item("Tests passed", p, p + f ? `of ${p + f}, ${plural(f, "failure", "failures")}` : "no tests reported yet"),
     item("Crashes", c, c ? `${sum("recovered")} recovered` : "none reported"));
@@ -587,20 +598,18 @@ function totals() {
 function machine() {          // optional: older data does not have this field
   const m = data.machine;
   if (!m || typeof m !== "object" || m.app === undefined) return null;
-  const a = data.agents.find(x => x.id === m.agent), seen = m.seen && !isNaN(new Date(m.seen)) ? m.seen : null, old = seen && mins(seen) > OFFLINE_MIN;
+  const a = full.agents.find(x => x.id === m.agent), seen = m.seen && !isNaN(new Date(m.seen)) ? m.seen : null, old = seen && mins(seen) > OFFLINE_MIN;
   return h("p", {id: "machine", key: "machine", class: "wrap"}, h("strong", {}, old ? "On the computer when last checked: " : "On the computer now: "),
     m.app ? m.app + (m.agent ? `, for ${a ? a.name : m.agent}` : "") : "no heavy app is running", ".", seen ? h("span", {class: "small muted"}, ` Checked ${ago(seen)}.`) : null);
 }
 function agentCard(a) {
-  const shots = a.id === "game" ? all.filter(e => e.aid === "game").flatMap(picsOf).slice(0, 2) : [];   // the game has no looks, so its newest pictures go here
   const k = a.counts, bits = [plural(k.iterations, "iteration", "iterations"), `${k.passed} tests passed, ${k.failed} failed`], n = a.status && news(a);
   if (k.councils) bits.push(plural(k.councils, "council vote", "council votes"));
   if (k.crashes) bits.push(plural(k.crashes, "crash", "crashes"));
   return h("article", {class: "card agent", key: a.id, "data-k": "agent/" + a.id}, h("div", {class: "top"}, h("h3", {}, a.name), mark(...stateOf(a))),
     h("p", {class: "wrap"}, a.status ? a.status.text : a.last ? "This agent has not said what it is working on." : "This agent has not sent a report."),
     n ? h("p", {class: "small wrap"}, h("span", {class: "muted"}, `Latest, ${ago(n.t)}: `), n.text) : null,
-    a.last ? h("p", {class: "small muted"}, bits.join(" · ") + ` · last report ${ago(a.last)}`) : null,
-    shots.length ? h("div", {class: "shots gameshots"}, shots.map(shotCard)) : null);
+    a.last ? h("p", {class: "small muted"}, bits.join(" · ") + ` · last report ${ago(a.last)}`) : null);
 }
 
 /* ---------- task board ---------- */
@@ -609,20 +618,55 @@ const TASK = {claimed: ["run", "In progress"], review: ["up", "Waiting for revie
 const hasBoard = () => !!data.board && Array.isArray(data.board.tasks) && Array.isArray(data.board.laptops);   // optional, like machine
 const taskTable = list => table(["Number", "Title", "Who has it", "Status", "Last change"], list.map(t => h("tr", {key: t.id, "data-k": "board/" + t.id},
   h("td", {class: "when"}, t.id), h("td", {class: "wrap"}, t.title), h("td", {}, t.worker || "Nobody yet"), h("td", {}, mark(...word(TASK, t.status))), h("td", {class: "when"}, t.updated ? when(t.updated) : "–"))));
-function boardSection() {
+function boardSection(only) {
   if (!hasBoard()) return null;
   const {tasks, laptops, read} = data.board, order = Object.keys(TASK), time = t => t.updated || "";
-  const list = tasks.slice().sort((x, y) => order.indexOf(x.status) - order.indexOf(y.status) || (time(y) > time(x)) - (time(y) < time(x)));
+  const list = tasks.filter(t => !only || only.test(t.title)).sort((x, y) => order.indexOf(x.status) - order.indexOf(y.status) || (time(y) > time(x)) - (time(y) < time(x)));
   const open = list.filter(t => t.status !== "accepted"), done = list.filter(t => t.status === "accepted");
   return h("section", {class: "sec", id: "board", key: "board"}, h("h2", {}, "Task board"),
     mins(read) > OFFLINE_MIN ? h("p", {class: "notice", key: "stale"}, `The board could not be read since ${when(read)}, so this may be out of date.`) : null,
     h("div", {class: "gap", key: "laptops"}, laptops.map(l => h("p", {key: l.name}, h("strong", {}, l.name + ": "), l.last ? `last updated the board ${ago(l.last)}` : "has not updated the board yet"))),
-    h("div", {class: "in gap", tabindex: "-1", key: "tasks"}, list.length ? long("board", done, 5, l => taskTable([...open, ...l])) : empty("No tasks on the board yet.")));
+    h("div", {class: "in gap", tabindex: "-1", key: "tasks"}, list.length ? long("board", done, 5, l => taskTable([...open, ...l])) : empty(only ? "No game tasks on the board yet." : "No tasks on the board yet.")));
 }
 
 /* ---------- putting it on the page ---------- */
 const NAV = [["agents", "Agents"], ["board", "Task board"], ["looks", "Looks"], ["measurements", "Measurements"], ["scores", "Scores"], ["council", "Council"], ["iterations", "Feedback loops"], ["pictures", "Screenshots"], ["tests", "Tests"], ["crashes", "Crashes"], ["updates", "All updates"], ["doneby", "Done by"]];
+const GAME_NAV = [["agents", "Now"], ["tasks", "Tasks"], ["pictures", "Pictures"], ["tests", "Bot runs"], ["crashes", "Crashes"], ["board", "Task board"], ["iterations", "Feedback loops"], ["council", "Council"], ["updates", "All updates"]];
+const nav = () => (mode === "game" ? GAME_NAV : NAV).filter(([id]) => id !== "board" || hasBoard());
+
+/* ---------- the game's own dashboard ---------- */
+const STEP = {working: ["run", "In progress"], failed: ["bad", "Failed"], finished: ["good", "Finished"], "not started": ["none", "Not started"]};
+const gameTasks = () => (full.game && full.game.tasks) || [];     // optional: older data does not have this field
+function heavyJob() {
+  const j = full.game && full.game.job;
+  if (!j) return null;
+  const name = `"${j.name}"`, text = j.state === "running" ? `${name} is running` : j.state === "waiting" ? `${name} is waiting until the computer is free`
+    : `none now. ${name} was the last one` + (j.ok === undefined ? "" : j.ok ? `, and it finished in ${num(j.minutes)} min` : `, and it failed after ${num(j.minutes)} min`);
+  return h("p", {class: "gap", key: "job"}, h("strong", {}, "The game's heavy job: "), text + ".");
+}
+function gamePage() {
+  const section = (id, title, body) => h("section", {class: "sec", id, key: "game/" + id}, h("h2", {}, title), h("div", {class: "in", tabindex: "-1"}, body));
+  const listed = (id, title, list, first, wrap, none) => section(id, title, list.length ? long("game/" + id, list, first, wrap) : empty(none));
+  const steps = gameTasks(), at = t => t ? when(t) : "–";
+  return [totals(), machine(),
+    section("agents", "Now", [data.agents.map(agentCard), heavyJob()]),
+    section("tasks", "Tasks", steps.length ? table(["Task", "Status", "Started", "Finished"], steps.map(t => h("tr", {key: t.name},
+      h("td", {class: "wrap"}, t.name[0].toUpperCase() + t.name.slice(1)), h("td", {}, mark(...word(STEP, t.state))), h("td", {class: "when"}, at(t.start)), h("td", {class: "when"}, at(t.end))))) : empty("No tasks yet.")),
+    listed("pictures", "Pictures", events().flatMap(picsOf), 12, x => h("div", {class: "shots gameshots"}, x.map(shotCard)), "No pictures of the game yet."),
+    listed("tests", "Bot runs", events("test"), 15, testTable("game/tests/"), "No bot run has been reported yet."),
+    listed("crashes", "Crashes", events("crash"), 15, crashTable("game/crashes/"), "No crashes reported."),
+    boardSection(/\b(game|sushi)\b/i),
+    h("section", {class: "sec", key: "game/reports"}, h("h2", {}, "Reports"),
+      part("iterations", "Feedback loops", events("iteration"), ["iteration", "iterations"], "No iterations reported yet.", l => long("iterations", l, 10, stack(loopCard("iterations/")))),
+      part("council", "Council votes", events("council"), ["vote", "votes"], "The council has not voted on the game yet.", l => long("council", l, 20, stack(e => voteCard(e, "council/")))),
+      part("updates", "All updates", events(), ["update", "updates"], "No updates yet.", l => long("updates", l, 25, logTable("updates/"))))];
+}
+function setMode(next) {
+  mode = next; pick = "all"; current = "";
+  index(); render();
+}
 function page() {
+  if (mode === "game") return gamePage();
   const votes = events("council");
   return [totals(), machine(),
     h("section", {class: "sec", id: "agents", key: "agents"}, h("h2", {}, "Agents"), h("div", {class: "agents"}, data.agents.map(agentCard))),
@@ -654,9 +698,12 @@ function render() {
   const strips = [...box.querySelectorAll(".strip")].filter(s => s.scrollLeft > 0).map(s => [s, s.scrollLeft, s.scrollWidth]);
   header();
   patch(box, page().filter(Boolean));
-  patch($("links"), NAV.filter(([id]) => id !== "board" || hasBoard()).map(([id, t]) => h("a", {href: "#" + id, key: id}, t)));
+  patch($("links"), nav().map(([id, t]) => h("a", {href: "#" + id, key: id}, t)));
   patch($("pick"), [{id: "all", name: "All agents"}, ...data.agents].map(a => h("option", {value: a.id, key: a.id}, a.name)));
   if ($("pick").value !== pick) $("pick").value = pick;
+  $("pick").hidden = mode === "game";
+  document.title = $("title").textContent = mode === "game" ? "Sushi horror game dashboard" : "MetaHuman pipeline dashboard";
+  for (const b of $("modes").children) b.setAttribute("aria-pressed", String(b.dataset.mode === mode));
   box.hidden = $("bar").hidden = false;
   for (const [s, x, w] of strips) if (s.isConnected) s.scrollLeft = x + s.scrollWidth - w;   // new pictures join at the front
   const spot = spots.find(([n]) => n.isConnected && n.getBoundingClientRect().height);
@@ -703,8 +750,10 @@ $("viewer").onkeydown = ev => { const d = {ArrowLeft: -1, ArrowRight: 1}[ev.key]
 /* ---------- links and the sticky bar ---------- */
 function target() { try { return decodeURIComponent(location.hash.slice(1)); } catch (e) { return ""; } }
 function go() {               // follow the address, for example #groom-4 or #council
-  const id = target(), l = looks.get(id), section = NAV.some(x => x[0] === id);
-  if (!data || (!l && !section)) return;
+  if (!data) return;
+  if (modeOf() !== mode) { setMode(modeOf()); if (!target()) scrollTo(0, 0); }
+  const id = target(), l = looks.get(id), section = nav().some(x => x[0] === id);
+  if ( (!l && !section)) return;
   aim = l ? id : "";
   if (l && pick !== "all" && pick !== l.aid) pick = "all";
   if (section && $(id) && $(id).tagName === "DETAILS") { opened.add(id); $(id).open = true; }
@@ -715,10 +764,11 @@ function go() {               // follow the address, for example #groom-4 or #co
 let current = "";
 function place() {            // mark the section being read
   if (!data) return;
-  let id = NAV[0][0];
-  for (const [k] of NAV) if ($(k) && $(k).getBoundingClientRect().top <= $("bar").offsetHeight + 24) id = k;
+  const NOW = nav();
+  let id = NOW[0][0];
+  for (const [k] of NOW) if ($(k) && $(k).getBoundingClientRect().top <= $("bar").offsetHeight + 24) id = k;
   // the last sections can be too short to reach the top of the window
-  if (scrollY > 0 && innerHeight + scrollY >= document.documentElement.scrollHeight - 2) id = NAV.some(x => x[0] === target()) && $(target()) ? target() : "doneby";
+  if (scrollY > 0 && innerHeight + scrollY >= document.documentElement.scrollHeight - 2) id = NOW.some(x => x[0] === target()) && $(target()) ? target() : NOW[NOW.length - 1][0];
   if (id === current) return;
   current = id;
   const box = $("links");
@@ -728,6 +778,14 @@ function place() {            // mark the section being read
     if (!box.contains(document.activeElement)) box.scrollLeft = a.offsetLeft - (box.clientWidth - a.offsetWidth) / 2;
   }
 }
+addEventListener("popstate", go);
+$("modes").onclick = ev => {      // the choice is in the address, so a link can open either dashboard
+  const b = ev.target.closest("button"), q = new URLSearchParams(location.search);
+  if (!b || b.dataset.mode === mode) return;
+  if (b.dataset.mode === "game") q.set("view", "game"); else q.delete("view");
+  history.pushState(null, "", location.pathname + (q.size ? "?" + q : ""));
+  if (full) go(); else mode = modeOf();
+};
 addEventListener("hashchange", go);
 document.addEventListener("click", ev => {   // the same link twice does not count as a change of address
   const a = ev.target.closest('a[href^="#"]');
@@ -744,7 +802,7 @@ async function load() {
   try {
     const r = await fetch(SRC, {cache: "no-cache", signal: AbortSignal.timeout(50000)});   // a stuck request must not block the next one
     if (!r.ok) throw new Error(r.status);
-    data = await r.json(); failed = false; index();
+    full = await r.json(); failed = false; index();
   } catch (e) {
     failed = true;
     if (!data) $("fresh").textContent = "The reports could not be loaded. This page will try again in a minute.";
