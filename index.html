@@ -85,6 +85,7 @@ button[aria-disabled=true]{opacity:.45;cursor:default}
 .waiting{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(130px,1fr))}
 .waiting .card{padding:10px}
 .waiting .pic{margin:6px 0}
+.gameshots.gameshots{margin-top:10px;grid-template-columns:repeat(2,minmax(0,1fr))}.gameshots .pic img{aspect-ratio:16/9}
 .shots{display:grid;gap:14px 12px;grid-template-columns:repeat(auto-fill,minmax(min(280px,100%),1fr))}
 
 /* parts that open */
@@ -591,13 +592,15 @@ function machine() {          // optional: older data does not have this field
     m.app ? m.app + (m.agent ? `, for ${a ? a.name : m.agent}` : "") : "no heavy app is running", ".", seen ? h("span", {class: "small muted"}, ` Checked ${ago(seen)}.`) : null);
 }
 function agentCard(a) {
+  const shots = a.id === "game" ? all.filter(e => e.aid === "game").flatMap(picsOf).slice(0, 2) : [];   // the game has no looks, so its newest pictures go here
   const k = a.counts, bits = [plural(k.iterations, "iteration", "iterations"), `${k.passed} tests passed, ${k.failed} failed`], n = a.status && news(a);
   if (k.councils) bits.push(plural(k.councils, "council vote", "council votes"));
   if (k.crashes) bits.push(plural(k.crashes, "crash", "crashes"));
   return h("article", {class: "card agent", key: a.id, "data-k": "agent/" + a.id}, h("div", {class: "top"}, h("h3", {}, a.name), mark(...stateOf(a))),
     h("p", {class: "wrap"}, a.status ? a.status.text : a.last ? "This agent has not said what it is working on." : "This agent has not sent a report."),
     n ? h("p", {class: "small wrap"}, h("span", {class: "muted"}, `Latest, ${ago(n.t)}: `), n.text) : null,
-    a.last ? h("p", {class: "small muted"}, bits.join(" · ") + ` · last report ${ago(a.last)}`) : null);
+    a.last ? h("p", {class: "small muted"}, bits.join(" · ") + ` · last report ${ago(a.last)}`) : null,
+    shots.length ? h("div", {class: "shots gameshots"}, shots.map(shotCard)) : null);
 }
 
 /* ---------- task board ---------- */
